@@ -4,7 +4,7 @@ est_daily is an upper bound: it assumes the posted size keeps its full share of
 the cheaper side's pool, with no new competition and no losses from being filled.
 """
 import logging
-from kalshi_workstation.core.exchange.kalshi import kalshi_get
+from kalshi_workstation.core.market_data import get_orderbook
 from kalshi_workstation.core.liquidity import qualify_side, SIDE_POOL_FRACTION
 
 logger = logging.getLogger(__name__)
@@ -29,10 +29,7 @@ def analyze_market(prog, my_size, book=None):
     """Compute gate status + EV estimate for one incentivized market."""
     t = prog["ticker"]
     ts, df = prog["target_size"], prog["discount_factor"]
-    if book is None:
-        ob = kalshi_get(f"/trade-api/v2/markets/{t}/orderbook").get("orderbook_fp", {})
-    else:
-        ob = book
+    ob = get_orderbook(t) if book is None else book
     yes = qualify_side(ob.get("yes_dollars") or [], ts, df)   # YES bids
     no = qualify_side(ob.get("no_dollars") or [], ts, df)     # NO bids (= YES asks)
 

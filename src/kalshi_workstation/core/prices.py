@@ -15,6 +15,14 @@ def dollars_to_cents(value, default=0):
         return default
 
 
+def to_number(value):
+    """Kalshi's fixed-point strings ('12.00') as floats; missing or invalid -> None."""
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def taker_fee_cents(price_cents: float) -> float:
     """Estimated Kalshi taker fee per contract, in (fractional) cents.
 

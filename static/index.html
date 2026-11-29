@@ -33,9 +33,14 @@
       <div class="metric"><dt>Last market poll</dt><dd id="lastPull" class="timestamp">Awaiting data</dd></div>
     </dl>
     <section class="panel" aria-labelledby="marketHeading">
-      <div class="panel-heading"><div><h2 id="marketHeading">Markets <span id="marketCount" class="count"></span></h2><p>Prices in cents · bid / ask</p></div><span class="pill">Manual execution</span></div>
+      <div class="panel-heading wrap"><div><h2 id="marketHeading">Markets <span id="marketCount" class="count"></span></h2><p>Prices in cents · bid / ask</p></div>
+        <form id="addMarketForm" class="ticket add-market"><input name="ticker" placeholder="Market ticker" aria-label="Market ticker to add" required maxlength="100" autocomplete="off" spellcheck="false"><button type="submit" data-mutation>Add market</button></form></div>
+      <div class="quick-amounts">
+        <span class="hint">One-click amounts</span><span id="amountList" class="amount-list"></span>
+        <form id="amountForm" class="ticket"><input name="amount" type="number" min="1" step="1" required placeholder="Amount" aria-label="New one-click amount"><button type="submit" class="small">Add amount</button></form>
+      </div>
       <div id="markets" class="table-scroll"><div class="empty">Loading markets…</div></div>
-      <p class="section-note">Orders are immediate-or-cancel with a 10¢ price buffer. Quotes are reference prices; fills may differ.</p>
+      <p class="section-note">One click sends the order: immediate-or-cancel, priced 10¢ through the current quote. Quotes are reference prices; fills may differ.</p>
     </section>
     <section class="panel" aria-labelledby="positionHeading">
       <div class="panel-heading"><h2 id="positionHeading">Positions <span id="positionCount" class="count"></span></h2><span class="hint">Current holdings</span></div>

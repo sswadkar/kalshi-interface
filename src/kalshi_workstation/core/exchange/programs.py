@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 import requests
 
-from kalshi_workstation.core.exchange.kalshi import kalshi_get
+from kalshi_workstation.core.exchange.kalshi import get_all_pages
 
 logger = logging.getLogger(__name__)
 
@@ -62,16 +62,9 @@ class ProgramCatalog(Mapping):
 def load_active_liquidity_programs():
     """All liquidity incentive programs whose [start,end] window contains now."""
     now = datetime.datetime.now(datetime.timezone.utc)
-    progs, cursor = [], None
-    while True:
-        params = {"limit": 100, "status": "active"}  # server-side filter (128k -> ~2.9k)
-        if cursor:
-            params["cursor"] = cursor
-        r = kalshi_get("/trade-api/v2/incentive_programs", params=params)
-        progs += r.get("incentive_programs", [])
-        cursor = r.get("next_cursor")
-        if not cursor:
-            break
+    # The server-side status filter cuts ~128k programs to a few thousand.
+    progs = get_all_pages("/trade-api/v2/incentive_programs", "incentive_programs",
+                          {"limit": 100, "status": "active"})
 
     out = []
     for p in progs:

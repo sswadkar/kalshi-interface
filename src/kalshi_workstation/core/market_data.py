@@ -42,19 +42,36 @@ def fetch_markets(tickers) -> dict:
     return found
 
 
-def get_market_summary(event_ticker: str):
-    """Active markets of one event with fee-adjusted prices (cents)."""
+def get_orderbook(ticker: str) -> dict:
+    """Resting bids for both sides: {"yes_dollars": [[price, size], ...], "no_dollars": [...]}."""
+    return kalshi_get(f"/trade-api/v2/markets/{ticker}/orderbook").get("orderbook_fp", {})
+
+
+def get_market_summary(event_ticker: str | None, tickers=()):
+    """Active markets with fee-adjusted prices (cents): every market of `event_ticker`,
+    then each of `tickers` (markets added by hand) not already in the event.
+
+    One request for the event and one per 50 added markets. `added` marks the rows
+    that came from `tickers`.
+    """
     started = time.perf_counter()
-    markets = kalshi_get(MARKETS_PATH, params={"event_ticker": event_ticker})
+    markets = []
+    if event_ticker:
+        markets = kalshi_get(MARKETS_PATH, params={"event_ticker": event_ticker}).get("markets") or []
+    in_event = {m["ticker"] for m in markets}
+    extra = [t for t in dict.fromkeys(tickers) if t not in in_event]
+    if extra:
+        found = fetch_markets(extra)
+        markets += [found[t] for t in extra if t in found]
     summary = []
-    for m in markets.get("markets") or []:
+    for m in markets:
         if m.get("status") != "active":
             continue
         quote = market_quote(m)
         row = {"market_ticker": m["ticker"], "team": m.get("yes_sub_title", ""),
                "yes_bid": quote["yes_bid"], "yes_ask": quote["yes_ask"],
                "no_bid": quote["no_bid"], "no_ask": quote["no_ask"],
-               "last_price": quote["last_price"]}
+               "last_price": quote["last_price"], "added": m["ticker"] not in in_event}
         for key in ("yes_bid", "yes_ask", "no_bid", "no_ask"):
             fee = taker_fee_cents(row[key])
             row[f"fee_{key}"] = fee
@@ -62,7 +79,7 @@ def get_market_summary(event_ticker: str):
             row[f"{key}_effective"] = row[key] - fee if key.endswith("bid") else row[key] + fee
         summary.append(row)
     logger.debug("Market summary for %s in %.3fs", event_ticker, time.perf_counter() - started)
-    columns = ["market_ticker", "team", "yes_bid", "yes_ask", "no_bid", "no_ask", "last_price",
+    columns = ["market_ticker", "team", "yes_bid", "yes_ask", "no_bid", "no_ask", "last_price", "added",
                *(f"{prefix}{key}{suffix}" for key in ("yes_bid", "yes_ask", "no_bid", "no_ask")
                  for prefix, suffix in (("fee_", ""), ("", "_effective")))]
     return pd.DataFrame(summary, columns=columns)

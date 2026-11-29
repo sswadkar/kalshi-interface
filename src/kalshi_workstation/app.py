@@ -38,6 +38,16 @@ def create_app(*, data_dir=DATA_DIR, allowed_hosts=ALLOWED_HOSTS, dry_run=DRY_RU
             {"error": str(exc), "code": "configuration_save_failed"}, status_code=503,
         )
 
+    @application.middleware("http")
+    async def revalidate_static_files(request, call_next):
+        # Without this, browsers reuse a cached script after an update while loading
+        # the new page, so new controls appear but do nothing. "no-cache" still lets
+        # the browser keep its copy; it just checks the ETag first (a cheap 304).
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     application.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     state = application.state
@@ -45,7 +55,8 @@ def create_app(*, data_dir=DATA_DIR, allowed_hosts=ALLOWED_HOSTS, dry_run=DRY_RU
     state.mode = ExecutionMode(dry_run=dry_run)
     state.portfolio = Portfolio()
     state.programs = ProgramCatalog()
-    state.live_trading = LiveTrading(state.mode, state.portfolio, event_ticker)
+    state.live_trading = LiveTrading(state.mode, state.portfolio, event_ticker,
+                                     added_markets_path=data_dir / "live_markets.json")
     state.arbitrage = Arbitrage(state.mode, config_path=data_dir / "arbitrage_groups.json")
     # Each factory returns a coroutine that the runtime starts as its own asyncio task.
     # Exchange calls inside a job run in worker threads (asyncio.to_thread), so a slow

@@ -48,7 +48,9 @@ const requests=[], errors=[], external=[];
    if(p==='/api/liquidity/scan')return reply({rows:scanRows});
    if(p.startsWith('/api/orders/reset/'))return reply({success:true,order_id:'rest-1b',ticker:'SYNTH-ALPHA'});
    if((failStatus&&['/api/status','/api/arb/status'].includes(p))||(failResting&&p==='/api/orders/resting'))return reply({error:'Synthetic connection failure'},503);
-   if(p==='/api/status') return reply({markets,positions,messages,user_info:user,last_pull:new Date().toISOString(),dry_run:dry});
+   if(p==='/api/status') return reply({markets,positions,messages,user_info:user,last_pull:new Date().toISOString(),dry_run:dry,event_ticker:'SYNTH-EVENT',added_markets:markets.filter(m=>m.added).map(m=>m.market_ticker)});
+   if(p==='/api/markets'&&method==='POST'){markets.push({market_ticker:body.ticker,team:'Added · Outcome D',yes_bid:20,yes_ask:22,no_bid:78,no_ask:80,added:true});return reply({ticker:body.ticker});}
+   if(p.startsWith('/api/markets/')&&method==='DELETE'){const t=decodeURIComponent(p.slice(13));markets.splice(markets.findIndex(m=>m.market_ticker===t),1);return reply({added_markets:[]});}
    if(p==='/api/settings/dry_run'){dry=body.dry_run;return reply({dry_run:dry});}
    if(p==='/api/orders/resting')return reply({resting_orders:orders});
    if(p.startsWith('/api/order/'))return failTrade?reply({error:'Synthetic rejected order'},500):reply({dry_run:dry,fill_count:body.quantity});
@@ -73,31 +75,59 @@ const requests=[], errors=[], external=[];
  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
  assert.equal(await page.locator('#totalValue').innerText(),'$1,610.50');
  // Prices arrive in cents and render unscaled.
- assert.match(await page.locator('form[data-ticker="SYNTH-ALPHA"]').locator('xpath=ancestor::tr').innerText(),/54¢\s*\/\s*56¢/);
+ const quick=(ticker,action,side,n)=>page.locator(`[data-trade="${action}"][data-side="${side}"][data-quantity="${n}"][data-ticker="${ticker}"]`);
+ const amountsShown=async()=>(await page.locator('#amountList [data-remove-amount]').evaluateAll(n=>n.map(b=>Number(b.dataset.removeAmount))));
+ assert.match(await page.locator('[data-trade][data-ticker="SYNTH-ALPHA"]').first().locator('xpath=ancestor::tr').innerText(),/54¢\s*\/\s*56¢/);
  assert.match(await page.locator('#positions').innerText(),/52¢/);
  assert.match(await page.locator('#restingOrders').innerText(),/52¢/);
  await page.screenshot({path:output+'/trader-dark.png',fullPage:true});
- const ticket=page.locator('form[data-ticker="SYNTH-ALPHA"]');
- await ticket.locator('input').fill('33');
- await ticket.locator('select').selectOption('no');
- await ticket.locator('input').focus();
+ // One click trades: Buy/Sell for each default amount, on both sides of every market.
+ assert.deepEqual(await amountsShown(),[50,150,450]);
+ assert.equal(await page.locator('[data-trade][data-ticker="SYNTH-ALPHA"]').count(),12);
+ await quick('SYNTH-ALPHA','buy','no',150).click();
+ await page.getByText('Dry run: BUY 150 NO',{exact:false}).waitFor();
+ assert.deepEqual(requests.at(-1),{p:'/api/order/buy',method:'POST',body:{ticker:'SYNTH-ALPHA',side:'no',quantity:150}});
+ await quick('SYNTH-BETA','sell','yes',50).click();
+ await page.getByText('Dry run: SELL 50 YES',{exact:false}).waitFor();
+ assert.deepEqual(requests.at(-1),{p:'/api/order/sell',method:'POST',body:{ticker:'SYNTH-BETA',side:'yes',quantity:50}});
+ // A side with no quote can't be traded in one click.
+ markets[2].no_bid=0;
+ await page.waitForFunction(()=>document.querySelector('[data-trade="sell"][data-side="no"][data-ticker="SYNTH-GAMMA"]').disabled);
+ assert.equal(await quick('SYNTH-GAMMA','buy','no',50).isEnabled(),true);
+ markets[2].no_bid=29;
+ // Focus survives the 2-second redraw.
+ await quick('SYNTH-ALPHA','sell','yes',450).focus();
  await page.waitForTimeout(2300);
- assert.equal(await ticket.locator('input').inputValue(),'33');
- assert.equal(await ticket.locator('select').inputValue(),'no');
- assert.equal(await page.evaluate(()=>document.activeElement.name),'quantity');
- await ticket.getByRole('button',{name:'Buy',exact:true}).click();
- await page.getByText('Dry run: BUY 33 NO',{exact:false}).waitFor();
- assert.deepEqual(requests.at(-1),{p:'/api/order/buy',method:'POST',body:{ticker:'SYNTH-ALPHA',side:'no',quantity:33}});
- const beforeEnter=requests.length;
- await ticket.locator('input').press('Enter');
- assert.equal(requests.length,beforeEnter);
- await ticket.getByRole('button',{name:'Sell',exact:true}).click();
- await page.getByText('Dry run: SELL 33 NO',{exact:false}).waitFor();
+ assert.equal(await page.evaluate(()=>document.activeElement.dataset.focus),'sell-yes-450-SYNTH-ALPHA');
+ // Adding an amount: Enter in the amount box adds it and never trades.
+ const beforeAmount=requests.length;
+ await page.locator('#amountForm input').fill('33');
+ await page.locator('#amountForm input').press('Enter');
+ assert.deepEqual(await amountsShown(),[33,50,150,450]);
+ assert.equal(requests.length,beforeAmount);
+ await quick('SYNTH-ALPHA','buy','yes',33).click();
+ await page.getByText('Dry run: BUY 33 YES',{exact:false}).waitFor();
+ assert.deepEqual(requests.at(-1).body,{ticker:'SYNTH-ALPHA',side:'yes',quantity:33});
+ await page.locator('#amountList [data-remove-amount="150"]').click();
+ assert.deepEqual(await amountsShown(),[33,50,450]);
+ assert.equal(await quick('SYNTH-ALPHA','buy','yes',150).count(),0);
+ await page.reload();
+ await page.getByText('API connected',{exact:true}).waitFor();
+ assert.deepEqual(await amountsShown(),[33,50,450],'Amounts persist across reloads');
+ for(const n of [1,2,3]){await page.locator('#amountForm input').fill(String(n));await page.locator('#amountForm button').click();}
+ assert.deepEqual(await amountsShown(),[1,2,3,33,50,450]);
+ assert.equal(await page.locator('#amountForm button').isDisabled(),true,'At most six amounts');
+ for(const n of [1,2,3,33]) await page.locator(`#amountList [data-remove-amount="${n}"]`).click();
+ await page.locator('#amountList [data-remove-amount="450"]').click();
+ assert.equal(await page.locator('#amountList [data-remove-amount="50"]').isDisabled(),true,'Keep at least one amount');
+ await page.locator('#amountForm input').fill('150');await page.locator('#amountForm button').click();
+ await page.locator('#amountForm input').fill('450');await page.locator('#amountForm button').click();
+ assert.deepEqual(await amountsShown(),[50,150,450]);
  await page.locator('[data-sell-all="SYNTH-BETA"]').click();
  await page.getByText('Dry run: SELL 10 NO',{exact:false}).waitFor();
  failTrade=true;
  const beforeFailure=requests.length;
- await ticket.getByRole('button',{name:'Buy',exact:true}).click();
+ await quick('SYNTH-ALPHA','buy','yes',50).click();
  await page.getByText('Synthetic rejected order',{exact:false}).waitFor();
  await page.waitForTimeout(2300);
  assert.equal(requests.length,beforeFailure+1,'Failed mutation must not automatically retry');
@@ -107,6 +137,19 @@ const requests=[], errors=[], external=[];
  await page.locator('#confirmAccept').click();
  await page.getByText('Cancellation response received.',{exact:false}).waitFor();
  assert.equal(requests.at(-1).method,'DELETE');
+ // Add a market by ticker (typed in lowercase), then remove it.
+ assert.equal(await page.locator('[data-remove-market]').count(),0,'Event markets have no Remove button');
+ await page.locator('#addMarketForm input').fill(' synth-delta ');
+ await page.locator('#addMarketForm').getByRole('button',{name:'Add market'}).click();
+ await page.getByText('Added SYNTH-DELTA.',{exact:false}).waitFor();
+ assert.deepEqual(requests.at(-1),{p:'/api/markets',method:'POST',body:{ticker:'SYNTH-DELTA'}});
+ assert.equal(await page.locator('#addMarketForm input').inputValue(),'');
+ await page.locator('[data-trade][data-ticker="SYNTH-DELTA"]').first().waitFor();
+ assert.match(await page.locator('[data-trade][data-ticker="SYNTH-DELTA"]').first().locator('xpath=ancestor::tr').innerText(),/20¢\s*\/\s*22¢/);
+ await page.locator('[data-remove-market="SYNTH-DELTA"]').click();
+ await page.getByText('Removed SYNTH-DELTA',{exact:false}).waitFor();
+ assert.deepEqual(requests.at(-1),{p:'/api/markets/SYNTH-DELTA',method:'DELETE',body:null});
+ await page.locator('[data-trade][data-ticker="SYNTH-DELTA"]').first().waitFor({state:'detached'});
  await page.locator('#dryRun').uncheck();
  await page.locator('#confirmDialog button[value="cancel"]').click();
  assert.equal(dry,true);
@@ -119,11 +162,10 @@ const requests=[], errors=[], external=[];
  await page.getByText('Manual and arbitrage dry run enabled.',{exact:true}).waitFor();
  failStatus=true;
  await page.getByText('Reconnecting',{exact:true}).waitFor();
- assert.equal(await ticket.getByRole('button',{name:'Buy',exact:true}).isDisabled(),true);
- assert.equal(await ticket.locator('input').inputValue(),'33');
+ assert.equal(await quick('SYNTH-ALPHA','buy','yes',50).isDisabled(),true);
  failStatus=false;
  await page.getByText('API connected',{exact:true}).waitFor();
- assert.equal(await ticket.getByRole('button',{name:'Buy',exact:true}).isEnabled(),true);
+ assert.equal(await quick('SYNTH-ALPHA','buy','yes',50).isEnabled(),true);
  await page.locator('#themeToggle').click();
  assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
  await page.screenshot({path:output+'/trader-light.png',fullPage:true});
@@ -218,8 +260,10 @@ const requests=[], errors=[], external=[];
   const widths=await page.evaluate(()=>({width:innerWidth,content:document.documentElement.scrollWidth}));
   assert.equal(widths.content<=widths.width,true,'Mobile page must not overflow horizontally');
   if(target==='/') {
-   const ticketBounds=await page.locator('form[data-ticker="SYNTH-ALPHA"]').boundingBox();
-   assert.equal(ticketBounds.x + ticketBounds.width <= widths.width, true, 'Mobile order controls must fit without scrolling');
+   for(const side of ['yes','no']){
+    const bounds=await page.locator(`[data-trade="sell"][data-side="${side}"][data-quantity="450"][data-ticker="SYNTH-ALPHA"]`).boundingBox();
+    assert.equal(bounds.x + bounds.width <= widths.width, true, 'Mobile order buttons must fit without scrolling');
+   }
   }
   await page.screenshot({path:output+({'/':'/trader','/arbitrage':'/arbitrage','/liquidity':'/liquidity'})[target]+'-mobile.png',fullPage:true});
  }
@@ -247,6 +291,6 @@ const requests=[], errors=[], external=[];
  await page.screenshot({path:output+'/liquidity-dark.png',fullPage:true});
  assert.deepEqual(errors,[],'No browser exceptions');
  assert.deepEqual(external,[],'No external requests');
- console.log(JSON.stringify({result:'PASS',checks:['trading payloads','sell all','no implicit Enter trade','no mutation retry','live cancellation confirmation','mode confirmation','polling input and focus preservation','disconnect and recovery','theme persistence','settings preservation','pair payload and partial error','group create/rename/add/remove/delete','payout verification','prices in cents','escaped labels','automation confirmation','skip confirmation','mobile overflow','empty states','arbitrage failed save and retry','liquidity monitor and scanner'],mutations:requests.length,screenshots:output},null,2));
+ console.log(JSON.stringify({result:'PASS',checks:['one-click trading payloads','one-click amounts add/remove/persist','sell all','no implicit Enter trade','no mutation retry','live cancellation confirmation','add and remove markets','mode confirmation','polling input and focus preservation','disconnect and recovery','theme persistence','settings preservation','pair payload and partial error','group create/rename/add/remove/delete','payout verification','prices in cents','escaped labels','automation confirmation','skip confirmation','mobile overflow','empty states','arbitrage failed save and retry','liquidity monitor and scanner'],mutations:requests.length,screenshots:output},null,2));
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1);});

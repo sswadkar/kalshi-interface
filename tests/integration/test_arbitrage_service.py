@@ -52,7 +52,7 @@ def test_auto_arb_skips_groups_without_verified_payouts(arbitrage, orders):
     asyncio.run(arbitrage.poll_once())
     asyncio.run(arbitrage.poll_once())
     assert orders == []
-    notices = [m["text"] for m in arbitrage.messages if "not verified" in m["text"]]
+    notices = [m["text"] for m in arbitrage.activity.entries if "not verified" in m["text"]]
     assert len(notices) == 1  # logged once, not on every poll
 
 
@@ -79,7 +79,7 @@ def test_failed_quote_refresh_clears_candidates_and_never_executes(arbitrage, or
     asyncio.run(arbitrage.poll_once())
     assert arbitrage.groups[0]["opportunity"] is None
     assert orders == []
-    assert sum("quote refresh failed" in m["text"] for m in arbitrage.messages) == 1
+    assert sum("quote refresh failed" in m["text"] for m in arbitrage.activity.entries) == 1
 
 
 def test_markets_missing_from_the_exchange_are_excluded_not_deleted(arbitrage, monkeypatch):

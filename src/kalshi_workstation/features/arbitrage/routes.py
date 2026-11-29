@@ -73,7 +73,7 @@ async def api_create_group(body: GroupCreate, arb: Arbitrage = Depends(get_arbit
     group = {"id": str(uuid.uuid4())[:8], "name": body.name, "markets": [],
              "opportunity": None, "payout_verified": False}
     arb.save(groups=[*arb.groups, group])
-    arb.add_message("INFO", f"Created group: {body.name}")
+    arb.activity.add("INFO", f"Created group: {body.name}")
     return {"group": group}
 
 
@@ -83,7 +83,7 @@ async def api_delete_group(group_id: str, arb: Arbitrage = Depends(get_arbitrage
     if not group:
         return JSONResponse({"error": "Group not found"}, status_code=404)
     arb.save(groups=[g for g in arb.groups if g["id"] != group_id])
-    arb.add_message("INFO", f"Deleted group: {group['name']}")
+    arb.activity.add("INFO", f"Deleted group: {group['name']}")
     return {"success": True}
 
 
@@ -101,10 +101,10 @@ async def api_update_group(group_id: str, body: GroupUpdate, arb: Arbitrage = De
         group["payout_verified"] = body.payout_verified
     arb.save(groups=groups)
     if body.name is not None and body.name != old_name:
-        arb.add_message("INFO", f"Renamed group: {old_name} → {body.name}")
+        arb.activity.add("INFO", f"Renamed group: {old_name} → {body.name}")
     if body.payout_verified is not None:
-        arb.forget_notice("unverified", group_id)
-        arb.add_message("INFO", f"Group “{group['name']}” payouts "
+        arb.activity.forget(("unverified", group_id))
+        arb.activity.add("INFO", f"Group “{group['name']}” payouts "
                                 f"{'verified: eligible' if body.payout_verified else 'unverified: not eligible'}"
                                 f" for automatic execution")
     return {"group": group}
@@ -138,7 +138,7 @@ async def api_add_market(group_id: str, body: MarketAdd, arb: Arbitrage = Depend
     was_verified = group.get("payout_verified")
     group["payout_verified"] = False
     arb.save(groups=groups)
-    arb.add_message("INFO", f"Added market {body.ticker}{' (REVERSE)' if body.is_reverse else ''} "
+    arb.activity.add("INFO", f"Added market {body.ticker}{' (REVERSE)' if body.is_reverse else ''} "
                             f"to group {group['name']}"
                             f"{'; payout verification cleared' if was_verified else ''}")
     arb.compute_opportunities()
@@ -156,7 +156,7 @@ async def api_remove_market(group_id: str, ticker: str, arb: Arbitrage = Depends
         return JSONResponse({"error": "Market not found in group"}, status_code=404)
     group["markets"] = remaining
     arb.save(groups=groups)
-    arb.add_message("INFO", f"Removed market {ticker} from group {group['name']}")
+    arb.activity.add("INFO", f"Removed market {ticker} from group {group['name']}")
     arb.compute_opportunities()
     return {"success": True}
 

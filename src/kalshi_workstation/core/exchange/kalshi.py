@@ -23,7 +23,7 @@ from pyrate_limiter import Duration, InMemoryBucket, Limiter, Rate
 from kalshi_workstation.config import (
     BALANCE_PER_SECOND, ENV, PROJECT_ROOT, READS_PER_SECOND, WRITES_PER_SECOND,
 )
-from kalshi_workstation.core.prices import dollars_to_cents
+from kalshi_workstation.core.prices import dollars_to_cents, to_number
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +175,8 @@ def get_balance():
     return kalshi_get(BALANCE_PATH)
 
 
-def _paged(path: str, key: str, params: dict):
+def get_all_pages(path: str, key: str, params: dict) -> list:
+    """Every item under `key` across all pages of a cursor-paginated GET."""
     items, cursor = [], None
     while True:
         page = kalshi_get(path, params={**params, **({"cursor": cursor} if cursor else {})})
@@ -186,12 +187,30 @@ def _paged(path: str, key: str, params: dict):
             return items
 
 
-def get_resting_orders(event_ticker: str):
-    """Resting orders for one event with queue positions: two requests, not one per order."""
-    orders = _paged("/trade-api/v2/portfolio/orders", "orders",
-                    {"event_ticker": event_ticker, "status": "resting", "limit": 200})
-    queue = kalshi_get("/trade-api/v2/portfolio/orders/queue_positions",
-                       params={"event_ticker": event_ticker}).get("queue_positions") or []
+ORDERS_PATH = "/trade-api/v2/portfolio/orders"
+QUEUE_POSITIONS_PATH = "/trade-api/v2/portfolio/orders/queue_positions"
+
+
+def get_resting_orders(event_ticker: str | None, tickers=()):
+    """Resting orders with queue positions for an event and for markets added by hand.
+
+    Two requests for the event and two for all added markets together, not one per
+    order: Kalshi filters orders by one market at a time, so added markets come from
+    one account-wide request, filtered here.
+    """
+    orders, queue = [], []
+    if event_ticker:
+        orders = get_all_pages(ORDERS_PATH, "orders",
+                               {"event_ticker": event_ticker, "status": "resting", "limit": 200})
+        queue = kalshi_get(QUEUE_POSITIONS_PATH,
+                           params={"event_ticker": event_ticker}).get("queue_positions") or []
+    tickers = list(dict.fromkeys(tickers))
+    if tickers:
+        wanted, known = set(tickers), {o.get("order_id") for o in orders}
+        orders += [o for o in get_all_pages(ORDERS_PATH, "orders", {"status": "resting", "limit": 1000})
+                   if o.get("ticker") in wanted and o.get("order_id") not in known]
+        queue += kalshi_get(QUEUE_POSITIONS_PATH,
+                            params={"market_tickers": ",".join(tickers)}).get("queue_positions") or []
     positions = {q.get("order_id"): q.get("queue_position_fp", q.get("queue_position"))
                  for q in queue}
 
@@ -208,17 +227,11 @@ def get_resting_orders(event_ticker: str):
             "action": (order.get("action") or "").upper(),
             "type": (order.get("type") or "limit").upper(),
             "price": dollars_to_cents(price, default=None),
-            "queue_position": _to_number(queue_position),
-            "remaining": _to_number(remaining),
+            "queue_position": to_number(queue_position),
+            "remaining": to_number(remaining),
             "created": order.get("created_time"),
             "last_update": order.get("last_update_time"),
         })
     return resting
 
-
-def _to_number(value):
-    try:
-        return float(value) if value is not None else None
-    except (TypeError, ValueError):
-        return None
 

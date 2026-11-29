@@ -3,13 +3,14 @@ import asyncio
 import uuid
 from typing import Literal
 
+import requests
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from kalshi_workstation.core.exchange.kalshi import kalshi_get
 from kalshi_workstation.core.execution import service as execution
-from kalshi_workstation.core.execution.orders import AUTOMATED_ORDER_PREFIX, _build_order_v2, _v2_parse_fill
+from kalshi_workstation.core.execution.orders import AUTOMATED_ORDER_PREFIX, build_order, parse_fill
 from .service import LiveTrading
 
 router = APIRouter()
@@ -22,6 +23,16 @@ def get_live_trading(request: Request) -> LiveTrading:
 
 class DryRunUpdate(BaseModel):
     dry_run: bool
+
+
+class MarketAdd(BaseModel):
+    # Letters, digits, dots and dashes: the ticker is placed in an exchange URL path.
+    ticker: str = Field(min_length=1, max_length=100, pattern=r"^[A-Z0-9][A-Z0-9._\-]*$")
+
+    @field_validator("ticker", mode="before")
+    @classmethod
+    def normalize_ticker(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
 
 
 class OrderRequest(BaseModel):
@@ -47,6 +58,42 @@ def api_set_dry_run(body: DryRunUpdate, live: LiveTrading = Depends(get_live_tra
     return {"dry_run": live.mode.dry_run}
 
 
+@router.post("/api/markets")
+async def api_add_market(body: MarketAdd, live: LiveTrading = Depends(get_live_trading)):
+    """Add a market to the live trader by ticker. It must exist and be open for trading."""
+    ticker = body.ticker
+    try:
+        data = await asyncio.to_thread(kalshi_get, f"/trade-api/v2/markets/{ticker}")
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            return JSONResponse({"error": f"Market {ticker} not found on Kalshi"}, status_code=404)
+        return JSONResponse({"error": f"Failed to fetch market: {exc}"}, status_code=502)
+    except Exception as exc:
+        return JSONResponse({"error": f"Failed to fetch market: {exc}"}, status_code=502)
+    market = (data or {}).get("market")
+    if not market:
+        return JSONResponse({"error": f"Market {ticker} not found on Kalshi"}, status_code=404)
+    if market.get("status") != "active":
+        return JSONResponse({"error": f"Market {ticker} is not open for trading "
+                                      f"(status: {market.get('status', 'unknown')})"}, status_code=400)
+    # Checked after the await: the list may have changed while the market was fetched.
+    if ticker in live.added_markets or (live.event_ticker and market.get("event_ticker") == live.event_ticker):
+        return JSONResponse({"error": f"{ticker} is already in the live trader"}, status_code=400)
+    live.save_added_markets([*live.added_markets, ticker])
+    live.activity.add("INFO", f"Added market {ticker} to the live trader", ticker=ticker)
+    return {"ticker": ticker, "added_markets": live.added_markets}
+
+
+@router.delete("/api/markets/{ticker}")
+def api_remove_market(ticker: str, live: LiveTrading = Depends(get_live_trading)):
+    """Stop showing an added market. Orders and positions on the exchange are untouched."""
+    if ticker not in live.added_markets:
+        return JSONResponse({"error": f"{ticker} was not added from this page"}, status_code=404)
+    live.save_added_markets([t for t in live.added_markets if t != ticker])
+    live.activity.add("INFO", f"Removed market {ticker} from the live trader", ticker=ticker)
+    return {"added_markets": live.added_markets}
+
+
 def _manual_order(live: LiveTrading, action: str, order: OrderRequest):
     """IOC order at the cached quote ± the taker buffer. Runs in a worker thread."""
     side, ticker, quantity = order.side, order.ticker, order.quantity
@@ -61,19 +108,19 @@ def _manual_order(live: LiveTrading, action: str, order: OrderRequest):
                              f"{side.upper()} side of {ticker}")
         limit = (min(reference + TAKER_BUFFER_CENTS, 99) if action == "buy"
                  else max(reference - TAKER_BUFFER_CENTS, 1))
-        live.add_message("INFO", f"⏱️ REQUESTING {label} @ {limit}¢ x{quantity} ({ticker})",
+        live.activity.add("INFO", f"⏱️ REQUESTING {label} @ {limit}¢ x{quantity} ({ticker})",
                          ticker=ticker, side=side.upper(), quantity=quantity, price=limit)
-        payload = _build_order_v2(
+        payload = build_order(
             ticker=ticker, action=action, side=side, ref_price_cents=reference, count=quantity,
             buffer_cents=TAKER_BUFFER_CENTS, client_order_id=str(uuid.uuid4()))
 
         if live.mode.dry_run:
-            live.add_message("DRY_RUN", f"🔸 [DRY RUN] Would {label} @ {limit}¢ x{quantity} ({ticker})",
+            live.activity.add("DRY_RUN", f"🔸 [DRY RUN] Would {label} @ {limit}¢ x{quantity} ({ticker})",
                              ticker=ticker, side=side.upper(), quantity=quantity, price=limit)
             return JSONResponse({"dry_run": True, "order_data": payload})
 
         result = execution.submit_order(payload)
-        outcome = _v2_parse_fill(result, quantity)
+        outcome = parse_fill(result, quantity)
         if outcome["status"] == "filled":
             text = (f"✅ {label} filled {outcome['filled']:.0f}@${outcome['price']} "
                     f"(fees: ${outcome['fees']}) ({ticker})")
@@ -84,10 +131,10 @@ def _manual_order(live: LiveTrading, action: str, order: OrderRequest):
             text = f"❌ {label} canceled with no fill x{quantity} ({ticker})"
         else:
             text = f"❌ {label} failed x{quantity} ({ticker}): {outcome['error_msg']}"
-        live.add_message("TRADE_RESULT", text, ticker=ticker)
+        live.activity.add("TRADE_RESULT", text, ticker=ticker)
         return JSONResponse(result)
     except Exception as exc:
-        live.add_message("ERROR", f"❌ {label} failed for {ticker}: {exc}")
+        live.activity.add("ERROR", f"❌ {label} failed for {ticker}: {exc}")
         return JSONResponse({"error": str(exc)}, status_code=500)
 
 
@@ -115,11 +162,11 @@ def api_cancel_order(order_id: str, live: LiveTrading = Depends(get_live_trading
         if order.get("status") != "resting":
             raise ValueError(f"Order {order_id} is not cancelable (status={order.get('status')})")
         result = execution.cancel_order(order_id)
-        live.add_message("ORDER_CANCEL", f"🧹 Cancelled order {order_id} ({order.get('ticker')})",
+        live.activity.add("ORDER_CANCEL", f"🧹 Cancelled order {order_id} ({order.get('ticker')})",
                          order_id=order_id, ticker=order.get("ticker"))
         return result
     except Exception as exc:
-        live.add_message("ERROR", f"Cancel failed for {order_id}: {exc}")
+        live.activity.add("ERROR", f"Cancel failed for {order_id}: {exc}")
         return JSONResponse({"error": str(exc)}, status_code=500)
 
 

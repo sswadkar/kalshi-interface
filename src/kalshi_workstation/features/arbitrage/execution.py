@@ -9,7 +9,7 @@ import time
 import uuid
 
 from kalshi_workstation.core.execution import service as execution
-from kalshi_workstation.core.execution.orders import _build_order_v2, _v2_parse_fill
+from kalshi_workstation.core.execution.orders import build_order, parse_fill
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ def execute_pair(*, ticker_a, side_a, price_a, ticker_b, side_b, price_b, quanti
 
 
 def _submit(ticker, side, price, quantity, buffer):
-    payload = _build_order_v2(ticker=ticker, action="buy", side=side, ref_price_cents=price,
+    payload = build_order(ticker=ticker, action="buy", side=side, ref_price_cents=price,
                               count=quantity, buffer_cents=buffer, client_order_id=str(uuid.uuid4()))
     return execution.submit_order(payload)
 
@@ -63,7 +63,7 @@ def _execute(ticker_a, side_a, price_a, ticker_b, side_b, price_b, quantity, buf
         log("ERROR", f"❌ {prefix}{message}")
         results["errors"].append(message)
         return results
-    first = _v2_parse_fill(results["order1"], quantity)
+    first = parse_fill(results["order1"], quantity)
     if first["filled"] <= 0:
         reason = first["error_msg"] or "no fill"
         message = f"Leg 1 did not fill ({reason}); leg 2 not sent."
@@ -93,7 +93,7 @@ def _execute(ticker_a, side_a, price_a, ticker_b, side_b, price_b, quantity, buf
         results["unhedged"] = {"ticker": ticker_a, "side": side_a, "quantity": filled_a}
         log("ERROR", f"⚠️ {prefix}{message}")
         return results
-    second = _v2_parse_fill(results["order2"], hedge)
+    second = parse_fill(results["order2"], hedge)
     if second["filled"] > 0:
         log("TRADE_RESULT", f"✅ {prefix}{leg_b} filled {second['filled']:g}/{hedge} @ ${second['price']}")
     exposed = filled_a - second["filled"]

@@ -9,6 +9,14 @@
   ],
   [
     "POST",
+    "/api/markets"
+  ],
+  [
+    "DELETE",
+    "/api/markets/{ticker}"
+  ],
+  [
+    "POST",
     "/api/order/buy"
   ],
   [

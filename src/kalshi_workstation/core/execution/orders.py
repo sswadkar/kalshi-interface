@@ -8,7 +8,7 @@ parsed response is not a guarantee about anything the exchange did afterwards.
 AUTOMATED_ORDER_PREFIX = "LP-"
 
 
-def _v2_parse_fill(result, requested_qty):
+def parse_fill(result, requested_qty):
     """Parse a Kalshi V2 order-create response.
 
     V2 success shape is flat (no {"order": ...} wrapper):
@@ -47,7 +47,7 @@ def _v2_parse_fill(result, requested_qty):
     }
 
 
-def _build_order_v2(ticker, action, side, ref_price_cents, count, buffer_cents,
+def build_order(ticker, action, side, ref_price_cents, count, buffer_cents,
                     client_order_id, time_in_force="immediate_or_cancel"):
     """Build a Kalshi V2 unified-book order payload from (action, yes/no side, cents) inputs.
 

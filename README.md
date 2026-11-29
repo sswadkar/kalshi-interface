@@ -20,7 +20,8 @@ We began working on this service in October 2025 to use ourselves while attendin
 
 **Live trader** (`/`)
 - Live quotes (YES and NO, bid and ask) for every market in one event; the server refreshes them twice a second and the page redraws every 2 seconds
-- An order ticket per market: pick a side and quantity, then buy or sell immediately (immediate-or-cancel) with a limit price 10¢ through the current quote
+- Add any other market by ticker from the page, and remove it again; the list is saved in `live_markets.json`
+- One-click Buy and Sell buttons on both sides of every market for preset amounts (50, 150 and 450 to start; add or remove amounts on the page). Each click sends an immediate-or-cancel order with a limit price 10¢ through the current quote
 - Positions with average price, fees paid, and liquidation value
 - Resting orders with their queue position, and a confirmed cancel
 
@@ -64,8 +65,9 @@ src/kalshi_workstation/
   features/
     live_trading/     service.py (state and polling), routes.py
     arbitrage/        analysis.py (pure pricing), execution.py (two legs), service.py, routes.py
-    liquidity_monitor/  analysis.py (reward ranking), routes.py
+    liquidity_monitor/  analysis.py (reward ranking), orders.py (order monitor), routes.py
   core/
+    activity.py       activity feed shared by the pages
     exchange/         kalshi.py (signed, rate-limited HTTP), programs.py (incentive catalog)
     execution/        service.py (order submission), orders.py (encoding), mode.py (dry run)
     security.py       cross-site and host checks
@@ -88,8 +90,10 @@ You need Python 3.11+ and a Kalshi API key. Create the key in your Kalshi accoun
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 cp -n .env.example .env                   # then fill in your key ID and key file path
-cp -n config.example.json config.json     # then set the event to trade
+cp -n config.example.json config.json     # optional: set an event to trade, or turn off dry run
 ```
+
+Without `config.json` the app starts in dry run with no event; you can still add markets from the live trader page.
 
 Credentials go in `.env`:
 
@@ -103,7 +107,7 @@ App settings go in `config.json`, in the data directory:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `event_ticker` | | Event shown in the live trader |
+| `event_ticker` | | Event whose markets the live trader shows (markets can also be added from the page) |
 | `dry_run` | `true` | Simulate manual and arbitrage orders; only `false` sends them |
 
 Dry run still reads live market data, so it needs credentials. Request budgets, allowed host names, and the log level are constants in [config.py](src/kalshi_workstation/config.py).
@@ -139,7 +143,7 @@ The server keeps market state fresh with background jobs. The trader and arbitra
 
 | Job | Refresh | Feeds |
 | --- | --- | --- |
-| Event markets and positions | 0.5 s | Live trader |
+| Event and added markets, and their positions | 0.5 s | Live trader |
 | Resting orders | 3 s | Live trader |
 | Arbitrage group quotes (one batched request) | 0.5 s | Arbitrage |
 | Balance | 2 s | Trader and arbitrage |
@@ -208,7 +212,7 @@ pytest -q                          # offline: no credentials, no network
 ruff check src tests server.py
 ```
 
-The suite fails any test that tries to reach the network, and it concentrates on failure modes: leg 2 withheld after a failed leg 1, orders never retried, cross-site requests rejected, failed saves that can't enable automation. The same checks run in CI on every pull request. Optional browser checks run the pages against synthetic data in headless Chrome (Node 20+):
+The suite fails any test that tries to reach the network, and it concentrates on failure modes: leg 2 withheld after a failed leg 1, orders never retried, cross-site requests rejected, failed saves that can't enable automation. Browser checks load each page in headless Chrome against synthetic data (Node 20+). CI runs both suites on every pull request and keeps the browser screenshots as a downloadable artifact. To run the browser checks locally:
 
 ```bash
 npm install --prefix /tmp/kalshi-ui-tools playwright

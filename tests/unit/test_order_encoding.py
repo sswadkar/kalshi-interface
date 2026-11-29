@@ -1,5 +1,5 @@
 import pytest
-from kalshi_workstation.core.execution.orders import _build_order_v2
+from kalshi_workstation.core.execution.orders import build_order
 
 
 @pytest.mark.parametrize("action,outcome,expected_side,expected_price", [
@@ -9,7 +9,7 @@ from kalshi_workstation.core.execution.orders import _build_order_v2
     ("sell", "no", "bid", "0.6300"),
 ])
 def test_existing_order_mapping(action, outcome, expected_side, expected_price):
-    order = _build_order_v2("SYNTHETIC", action, outcome, 40, 2, 3, "intent-1")
+    order = build_order("SYNTHETIC", action, outcome, 40, 2, 3, "intent-1")
     assert order["side"] == expected_side
     assert order["price"] == expected_price
     assert order["count"] == "2.00"

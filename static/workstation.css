@@ -83,6 +83,15 @@ td .ticker { display: block; color: var(--muted); font-size: 11px; margin-top: 4
 .ticket { display: flex; align-items: center; gap: 7px; }
 .ticket input { width: 74px; }
 .ticket select { width: 75px; }
+.panel-heading.wrap { flex-wrap: wrap; }
+.add-market input { width: 200px; text-transform: uppercase; }
+.add-market input::placeholder { text-transform: none; }
+.remove-market { margin-top: 6px; }
+.quick-amounts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 11px 20px; border-bottom: 1px solid var(--border); }
+.amount-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.quick-amounts .ticket input { width: 90px; padding: 5px 8px; }
+.side-cell { min-width: 150px; }
+.quick-grid { display: grid; grid-template-columns: repeat(2, minmax(64px, max-content)); gap: 5px; margin-top: 8px; }
 .section-note { font-size: 12px; color: var(--muted); padding: 11px 20px; border-top: 1px solid var(--border); }
 .bottom-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
 .activity { max-height: 310px; overflow: auto; }
@@ -151,8 +160,11 @@ dialog p { color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; 
   #markets tr { display: grid; grid-template-columns: 1fr 1fr; padding: 14px 16px; gap: 12px; border-bottom: 1px solid var(--border); }
   #markets tr:last-child { border-bottom: 0; }
   #markets td { display: block; padding: 0; border: 0; }
-  #markets .market-name, #markets td:last-child { grid-column: 1 / -1; max-width: none; }
-  #markets .quote::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; margin-bottom: 4px; }
-  #markets .ticket { flex-wrap: wrap; }
+  #markets .market-name { grid-column: 1 / -1; max-width: none; }
+  #markets .side-cell { min-width: 0; }
+  #markets .side-cell::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+  #markets .quick-grid { grid-template-columns: 1fr 1fr; }
+  .add-market { width: 100%; }
+  .add-market input { flex: 1; width: auto; min-width: 0; }
   .footer { flex-direction: column; gap: 5px; }
 }

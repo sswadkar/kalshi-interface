@@ -85,7 +85,7 @@ def test_dry_run_toggle_is_shared_by_manual_and_arbitrage(client):
 
 def test_monitor_reads_the_shared_program_catalog(client, monkeypatch):
     from kalshi_workstation.core.exchange import programs as catalog_module
-    from kalshi_workstation.features.liquidity_monitor import analysis, routes
+    from kalshi_workstation.features.liquidity_monitor import analysis, orders
     program = {"ticker": "SYNTHETIC", "series": "KXCPI", "target_size": 200,
                "discount_factor": .5, "daily_dollars": 2}
     monkeypatch.setattr(catalog_module, "load_active_liquidity_programs", lambda: [program])
@@ -93,14 +93,14 @@ def test_monitor_reads_the_shared_program_catalog(client, monkeypatch):
     assert client.app.state.programs["SYNTHETIC"] == program
 
     seen = []
-    monkeypatch.setattr(analysis, "kalshi_get", lambda path, params=None: seen.append(path) or {
-        "orderbook_fp": {"yes_dollars": [["0.4000", "300"]], "no_dollars": []}})
+    monkeypatch.setattr(analysis, "get_orderbook", lambda ticker: seen.append(ticker) or {
+        "yes_dollars": [["0.4000", "300"]], "no_dollars": []})
     rows = client.get("/api/liquidity/scan").json()["rows"]
     assert [row["ticker"] for row in rows] == ["SYNTHETIC"]
     assert rows[0]["risk"] == "MACRO"
-    assert seen == ["/trade-api/v2/markets/SYNTHETIC/orderbook"]  # programs were not refetched
+    assert seen == ["SYNTHETIC"]  # one order book fetched; programs were not refetched
 
-    monkeypatch.setattr(routes, "kalshi_get", lambda *args, **kwargs: {"orders": []})
+    monkeypatch.setattr(orders, "get_all_pages", lambda *args, **kwargs: [])
     assert client.get("/api/liquidity/orders").json()["count"] == 0
 
 
@@ -118,3 +118,10 @@ def test_cancel_failure_is_reported_by_manual_route(client, monkeypatch):
     response = client.delete("/api/orders/cancel/synthetic")
     assert response.status_code == 500
     assert "timeout" in response.json()["error"]
+
+
+def test_browsers_recheck_scripts_so_an_update_is_never_half_loaded(client):
+    response = client.get("/static/trading.js")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+    assert client.get("/static/trading.js", headers={"If-None-Match": response.headers["etag"]}).status_code == 304
